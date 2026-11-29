@@ -11,6 +11,7 @@ mod settings;
 mod text_input;
 mod tray;
 mod update;
+mod window_state;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -22,12 +23,13 @@ use git_track_core::{Event, PROTOCOL_VERSION, RepoStatus, Severity, WatchCommand
 use gpui::{
     AnyElement, AnyView, App, Application, Bounds, ClipboardItem, Context, Corner, Div, ElementId,
     Entity, FocusHandle, FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, Stateful, Subscription, Task, TitlebarOptions, Window, WindowBounds,
+    Pixels, SharedString, Stateful, Subscription, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions, actions, anchored, deferred, div, point, prelude::*, px, rgb, size,
 };
 
 use config::Config;
 use scanner::{Msg, SourceKind};
+use window_state::{Visibility, WindowState};
 
 actions!(git_track, [Quit, OpenSettings]);
 
@@ -243,6 +245,10 @@ enum NewVersion {
 const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const UPDATE_CHECK_FIRST: Duration = Duration::from_secs(30);
 
+/// The window state is saved once it has not changed for this long.
+const WINDOW_STATE_DELAY: Duration = Duration::from_secs(1);
+const WINDOW_MIN_SIZE: gpui::Size<Pixels> = size(px(640.), px(320.));
+
 /// Runs blocking work (network, file system) on a thread of its own.
 fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
@@ -292,10 +298,15 @@ struct GitTrack {
     new_version: NewVersion,
     /// The available version the user postponed ("Later").
     postponed_version: Option<String>,
+    /// The window state as last saved (or restored at the start).
+    window_state: Option<WindowState>,
+    /// Saves the window state after it stopped changing.
+    save_window_state: Option<Task<()>>,
     _commands_task: Task<()>,
     _ticker: Task<()>,
     _update_ticker: Task<()>,
     _activation: Subscription,
+    _bounds: Subscription,
 }
 
 impl GitTrack {
@@ -305,6 +316,7 @@ impl GitTrack {
         instance_commands: UnboundedReceiver<tray::Command>,
         hidden: bool,
         updated: bool,
+        window_state: Option<WindowState>,
     ) -> Self {
         let (config, config_error) = match Config::load() {
             Ok(config) => (config, None),
@@ -369,12 +381,20 @@ impl GitTrack {
         let focus = cx.focus_handle();
         window.focus(&focus);
 
+        // Showing and minimizing change the activation too, so the window
+        // state is saved from here as well.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.on_activated(cx);
             } else {
                 this.deactivated_at = Some(Instant::now());
             }
+            this.store_window_state_later(window, cx);
+        });
+
+        // Moving, resizing, maximizing, minimizing.
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| {
+            this.store_window_state_later(window, cx);
         });
 
         // Periodic tick: refreshes the relative timestamps and triggers the auto refresh.
@@ -434,10 +454,13 @@ impl GitTrack {
             settings: None,
             new_version: NewVersion::Unknown,
             postponed_version: None,
+            window_state,
+            save_window_state: None,
             _commands_task: commands_task,
             _ticker: ticker,
             _update_ticker: update_ticker,
             _activation: activation,
+            _bounds: bounds,
         };
         if hidden && this.tray.is_none() {
             // Nothing to bring the window back with: show it after all.
@@ -703,9 +726,35 @@ impl GitTrack {
     /// Hides the window if there is a tray icon to bring it back. Returns
     /// whether it was hidden.
     fn hide_to_tray(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        // Bounds while still visible; also runs when closing quits (no tray icon).
+        self.store_window_state(window, cx);
         self.menu = None;
         cx.notify();
-        self.tray.is_some() && tray::hide_window(window)
+        let hidden = self.tray.is_some() && tray::hide_window(window);
+        if hidden {
+            self.store_window_state(window, cx);
+        }
+        hidden
+    }
+
+    /// Saves the window state once it stopped changing.
+    fn store_window_state_later(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_window_state = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(WINDOW_STATE_DELAY).await;
+            let _ = this.update_in(cx, |this, window, cx| this.store_window_state(window, cx));
+        }));
+    }
+
+    /// Saves size, position, screen and state of the window if they changed.
+    fn store_window_state(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_window_state = None;
+        let Some(state) = WindowState::of(window, self.window_state.as_ref(), cx) else {
+            return;
+        };
+        if self.window_state.as_ref() != Some(&state) {
+            state.save();
+            self.window_state = Some(state);
+        }
     }
 
     /// Quits the application (instead of hiding to the tray).
@@ -1874,8 +1923,7 @@ impl Render for GitTrack {
 fn main() {
     // Before the single-instance check: the previous version may still be exiting.
     let updated = update::after_start();
-    // Started at login: stay in the tray (shown anyway if there is no tray icon).
-    let hidden = autostart::launched();
+    let autostart = autostart::launched();
     let instance_commands = match instance::acquire() {
         instance::Instance::Primary(commands) => commands,
         // The running instance shows its window instead.
@@ -1895,25 +1943,50 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1100.), px(760.)), cx);
-        cx.open_window(
+        // Where the window was when git-track last ran, if that screen is still there.
+        let window_state = WindowState::load();
+        let (display_id, window_bounds) = window_state
+            .as_ref()
+            .and_then(|state| state.restore(WINDOW_MIN_SIZE, cx))
+            .map(|(display, bounds)| (Some(display), bounds))
+            .unwrap_or_else(|| {
+                let bounds = Bounds::centered(None, size(px(1100.), px(760.)), cx);
+                (None, WindowBounds::Windowed(bounds))
+            });
+        // As when git-track last ran (shown anyway if there is no tray icon).
+        // The first time, started at login stays in the tray.
+        let visibility = match (&window_state, autostart) {
+            (Some(state), _) => state.visibility,
+            (None, true) => Visibility::Hidden,
+            (None, false) => Visibility::Shown,
+        };
+        let hidden = visibility == Visibility::Hidden;
+        let handle = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
+                display_id,
                 titlebar: Some(TitlebarOptions {
                     title: Some("git-track".into()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(640.), px(320.))),
+                window_min_size: Some(WINDOW_MIN_SIZE),
                 show: !hidden,
                 ..Default::default()
             },
             |window, cx| {
-                cx.new(|cx| GitTrack::new(window, cx, instance_commands, hidden, updated))
+                cx.new(|cx| {
+                    GitTrack::new(window, cx, instance_commands, hidden, updated, window_state)
+                })
             },
         )
         .expect("failed to open window");
-        if !hidden {
-            cx.activate(true);
+        match visibility {
+            Visibility::Shown => cx.activate(true),
+            // Queued after gpui's maximize, so restoring it brings it back maximized.
+            Visibility::Minimized => {
+                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            }
+            Visibility::Hidden => {}
         }
     });
 }

@@ -136,12 +136,16 @@ on every full refresh.
   required).
 * **Start with Windows**: "Menu ▾" → *Start with Windows* toggles an entry
   under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` for this
-  executable. Started that way (`--autostart`), git-track stays hidden in the
-  tray until you open it. If the entry points to another copy, the item is
+  executable. Like every start, it comes up as git-track was when it last ran:
+  shown, minimized or in the tray (in the tray the first time). If the entry points to another copy, the item is
   unchecked and its tooltip names that copy; enabling it switches the entry.
 * **Single instance**: starting git-track again just brings the running instance
   to the front. This is per executable path, so a debug and a release build can
   run side by side.
+* **Window position**: size, position, screen and maximized state are kept in
+  `%APPDATA%\git-track\window.json` and restored on the next start. If that
+  screen is no longer connected, the window opens centered on the primary one.
+  Whether the window was shown, minimized or in the tray is restored as well.
 * **Updates**: 30 s after the start and then every hour, git-track asks the
   GitHub API for the latest release (`check_updates = true`; release builds
   only; "Menu ▾" → *Check for updates* works always). Requests go through

@@ -146,8 +146,16 @@ mod imp {
 
     /// Visible and not minimized.
     pub fn is_shown(window: &Window) -> bool {
-        hwnd(window)
-            .is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 })
+        is_visible(window) && !is_minimized(window)
+    }
+
+    /// Not hidden to the tray (but possibly minimized).
+    pub fn is_visible(window: &Window) -> bool {
+        hwnd(window).is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) != 0 })
+    }
+
+    pub fn is_minimized(window: &Window) -> bool {
+        hwnd(window).is_some_and(|hwnd| unsafe { IsIconic(hwnd) != 0 })
     }
 
     /// Shows a hidden or minimized window and brings it to the front.
@@ -191,6 +199,14 @@ mod imp {
 
     pub fn is_shown(_window: &Window) -> bool {
         true
+    }
+
+    pub fn is_visible(_window: &Window) -> bool {
+        true
+    }
+
+    pub fn is_minimized(_window: &Window) -> bool {
+        false
     }
 
     pub fn show_window(window: &Window) {
