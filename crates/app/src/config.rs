@@ -24,7 +24,7 @@ refresh_interval_secs = 600
 # "Menu ▾" → Quit or Ctrl+Q). false = no tray icon, closing quits. Needs a restart.
 close_to_tray = true
 
-# Look for a new release on GitHub after starting and twice a day. Installing
+# Look for a new release on GitHub after starting and every hour. Installing
 # an update always asks first.
 check_updates = true
 

@@ -142,7 +142,7 @@ on every full refresh.
 * **Single instance**: starting git-track again just brings the running instance
   to the front. This is per executable path, so a debug and a release build can
   run side by side.
-* **Updates**: 30 s after the start and then every 12 hours, git-track asks the
+* **Updates**: 30 s after the start and then every hour, git-track asks the
   GitHub API for the latest release (`check_updates = true`; release builds
   only; "Menu ▾" → *Check for updates* works always). Requests go through
   Windows' own HTTP client (WinHTTP), so the system proxy settings apply. A

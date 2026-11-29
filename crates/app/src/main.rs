@@ -240,7 +240,7 @@ enum NewVersion {
 }
 
 /// How often updates are looked for (the first time shortly after the start).
-const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const UPDATE_CHECK_FIRST: Duration = Duration::from_secs(30);
 
 /// Runs blocking work (network, file system) on a thread of its own.
