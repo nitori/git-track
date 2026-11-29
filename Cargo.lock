@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "git-track"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs 7.0.0",
  "embed-resource",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "git-track-agent"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "git-track-core",
  "serde_json",
@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "git-track-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rayon",
  "serde",
